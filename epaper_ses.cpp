@@ -6,8 +6,6 @@ namespace esphome {
 namespace epaper_ses {
 
 static const char *TAG = "epaper_ses.component";
-static uint8_t redPattern =0xF0;
-static uint8_t blackPattern =0x78;
 
 
 void EpaperSes::setup() {
@@ -21,13 +19,9 @@ void EpaperSes::setup() {
   memset(this->black_buf_, 0xFF, IMAGE_BYTES);
   memset(this->red_buf_, 0xFF, IMAGE_BYTES);
 
-  this->state_ = SesState::OFF;
-  this->disable_loop();
+  // initial draw
+  this->state_ = SesState::RESET;
 
-  
-  //this->initialise(false);
-
-  //this->testimage();
 }
 
 void EpaperSes::request_update() {
@@ -70,49 +64,36 @@ void EpaperSes::loop() {
 
       this->command(0x82);
       this->data(0x0A);
-      this->state_=SesState::READY;
+      this->state_=SesState::SEND_BUFFERS;
       break;
-    case SesState::READY:
-      // eventually this will do nothing except idle until other 
-      // methods request a draw,for now, draw a test image
-      this->command(0x13); // red layer
-      redPattern = (redPattern << 1) | (redPattern >> 7);
-      ESP_LOGD(TAG, "Start Drawing Red %d",redPattern);
-      
-      memset(this->red_buf_, redPattern, IMAGE_BYTES);
-      // draw buffer
-      this->command(0x92);
-      //this->command(0x12);
-      this->state_=SesState::WAIT_RED;
-    
-      break;
-    case SesState::WAIT_RED: 
-      if (this->isBusy()) break;
+    case SesState::SEND_BUFFERS:
       this->command(0x10); // black layer
-      blackPattern = (blackPattern << 2) | (blackPattern >> 6);
-      ESP_LOGD(TAG, "Start Drawing Black %d", blackPattern);
-      memset(this->black_buf_, blackPattern, IMAGE_BYTES);
       this->bulkdata(black_buf_,IMAGE_BYTES);
-
-      // draw buffer
       this->command(0x92);
-      this->command(0x12);
-      this->state_=SesState::WAIT_BLACK;
 
+      this->command(0x13); // red layer
+      this->bulkdata(red_buf_,IMAGE_BYTES);
+      this->command(0x92); 
+      this->command(0x12); // draw
+      
+      this->state_=SesState::DRAWING;
       break;
-    case SesState::WAIT_BLACK: 
+    case SesState::DRAWING: 
       if (this->isBusy()) break;
-      this->state_=SesState::DONE;
       // initiate sleep
       this->command(0x02);
-      //this->disable_loop();
+      this->state_=SesState::DONE;
       break;
     case SesState::DONE:
       if (this->isBusy()) break;
       this->state_=SesState::OFF;
       this->command(0x07); // Deep sleep
       this->data(0xa5); // check code
+      this->disable_loop();
       break;
+    case SesState::FAILED:
+      ESP_LOGD(TAG, "REFRESH FAILED");
+      this->state_=SesState::RESET;
     default:
       break;
     
@@ -120,6 +101,39 @@ void EpaperSes::loop() {
 
 }
 
+void EpaperSes::draw_absolute_pixel_internal(int x,int y, Color color) {
+    // black red
+    // 00 00 = RED, red low overrides black
+    // FF 00 = RED 
+    // 00 FF = BLACK, black low + red high off
+    // FF FF = white, both black and red active low off
+    int arrIndex = (x + (y*get_width_internal()))/8;
+    if (arrIndex > IMAGE_BYTES) {
+      ESP_LOGD(TAG, "draw pixel passed out of range index %d,%d", x,y);
+    }
+    uint8_t mask = 0x80 >> (x%8);
+    
+    if (color.r > color.g && color.r>color.b) {
+      // red
+      black_buf_[arrIndex] |= mask; // black high = white
+      red_buf_[arrIndex] &= ~mask; // red low = red
+    }
+    else if (color.g > 128 or color.b>128) {
+      // white
+      black_buf_[arrIndex] |= mask; // both high = white
+      red_buf_[arrIndex] |= mask; 
+    } else {
+      // black
+      black_buf_[arrIndex] &= ~mask; // black low for black
+      red_buf_[arrIndex] |= mask; // red high for white
+    }   
+}
+
+void EpaperSes::update() {
+  if (this->state_ != SesState::OFF) return; //still refreshing
+  this->do_update_();
+  this->request_update();
+}
 
 void EpaperSes::dump_config() {
   ESP_LOGCONFIG(TAG, "Epaper Ses");

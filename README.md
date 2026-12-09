@@ -1,6 +1,7 @@
 # Installation
 
 Assuming you already have ESPHome setup, put the external components directory inside the same esphome directory where your device yaml files go, e.g.  
+```
 ~esphome
 ├── mydevice.yaml
 ├── external_components
@@ -9,7 +10,7 @@ Assuming you already have ESPHome setup, put the external components directory i
 │   │   ├── epaper_ses.cpp
 │   │   ├── epaper_ses.h
 └── └── └── __init__.py
-
+```
 # Configuration
 
 Tell esphome you have an external components directory as configured above
